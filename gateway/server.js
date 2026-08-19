@@ -14,7 +14,7 @@ const BACKENDS = (process.env.BACKENDS || 'http://localhost:4001,http://localhos
   .split(',')
   .map((s) => s.trim());
 
-// Rate limit config (tunable via env for load testing)
+// these are just defaults for local testing, override via env in prod
 const TOKEN_BUCKET_CAPACITY = Number(process.env.TB_CAPACITY || 20);
 const TOKEN_BUCKET_REFILL_PER_SEC = Number(process.env.TB_REFILL || 5);
 const SLIDING_WINDOW_MS = Number(process.env.SW_WINDOW_MS || 10_000);
@@ -36,8 +36,8 @@ async function main() {
 
   const balancer = new RoundRobinBalancer(BACKENDS);
 
-  // In-memory counters for the live dashboard (per-gateway-instance;
-  // real deployments would also push these into Redis/metrics store)
+  // just tracking these in memory for the dashboard, not persisted anywhere.
+  // good enough for a single gateway instance / demo purposes
   const metrics = {
     totalRequests: 0,
     allowed: 0,
@@ -49,11 +49,11 @@ async function main() {
   const app = express();
   app.use(cors());
 
-  // ---- Rate limiting middleware ----
   app.use(async (req, res, next) => {
     metrics.totalRequests += 1;
 
-    // Client identity: API key header, falling back to IP.
+    // in a real setup this would come from an auth layer / API key lookup,
+    // for now just using the header or falling back to IP
     const clientKey = req.headers['x-api-key'] || req.ip || 'anonymous';
 
     try {
@@ -86,13 +86,14 @@ async function main() {
       metrics.allowed += 1;
       next();
     } catch (err) {
-      console.error('Rate limiter error:', err);
-      // Fail open on infra errors so Redis hiccups don't take down the API
+      console.error('rate limiter blew up:', err);
+      // if redis is having a bad day, let the request through rather than
+      // taking down the whole api. losing rate limiting temporarily beats
+      // an outage.
       next();
     }
   });
 
-  // ---- Dashboard/metrics endpoint (not proxied) ----
   app.get('/_gateway/stats', (req, res) => {
     res.json({
       uptimeMs: Date.now() - metrics.startedAt,
@@ -111,7 +112,7 @@ async function main() {
 
   app.get('/_gateway/health', (req, res) => res.json({ status: 'ok' }));
 
-  // ---- Reverse proxy to backend pool (round-robin) ----
+  // everything else gets proxied to whichever backend is next in line
   app.use(
     '/',
     createProxyMiddleware({
@@ -122,18 +123,14 @@ async function main() {
   );
 
   app.listen(PORT, () => {
-    console.log(`Gateway listening on :${PORT}`);
-    console.log(`Backends: ${BACKENDS.join(', ')}`);
-    console.log(
-      `Token bucket: capacity=${TOKEN_BUCKET_CAPACITY} refill=${TOKEN_BUCKET_REFILL_PER_SEC}/s`
-    );
-    console.log(
-      `Sliding window: max=${SLIDING_WINDOW_MAX} per ${SLIDING_WINDOW_MS}ms`
-    );
+    console.log(`gateway up on :${PORT}`);
+    console.log(`backends: ${BACKENDS.join(', ')}`);
+    console.log(`token bucket -> capacity ${TOKEN_BUCKET_CAPACITY}, refill ${TOKEN_BUCKET_REFILL_PER_SEC}/s`);
+    console.log(`sliding window -> ${SLIDING_WINDOW_MAX} reqs per ${SLIDING_WINDOW_MS}ms`);
   });
 }
 
 main().catch((err) => {
-  console.error('Fatal error starting gateway:', err);
+  console.error('gateway failed to start:', err);
   process.exit(1);
 });

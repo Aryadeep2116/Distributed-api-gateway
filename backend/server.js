@@ -1,3 +1,6 @@
+// just a stand-in "real" backend so I could actually test the gateway
+// against something. not meant to be anything fancy.
+
 const express = require('express');
 
 const PORT = process.env.PORT || 4001;
@@ -16,5 +19,5 @@ app.get('/', (req, res) => {
 app.get('/health', (req, res) => res.json({ status: 'ok', instance: INSTANCE_ID }));
 
 app.listen(PORT, () => {
-  console.log(`${INSTANCE_ID} listening on :${PORT}`);
+  console.log(`${INSTANCE_ID} up on :${PORT}`);
 });

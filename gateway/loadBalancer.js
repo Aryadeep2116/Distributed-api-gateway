@@ -1,11 +1,11 @@
-/**
- * Round-robin load balancer across N backend instances.
- * Tracks per-backend request counts so the dashboard can verify
- * traffic is actually distributed evenly (not just claimed to be).
- */
+// dead simple round-robin across backend instances. nothing fancy,
+// just cycles through the list. keeping counts per backend so I can
+// actually check in the dashboard that traffic is spread out evenly
+// and not just assume it works.
+
 class RoundRobinBalancer {
   constructor(backends) {
-    this.backends = backends; // e.g. ['http://localhost:4001', ...]
+    this.backends = backends;
     this.index = 0;
     this.stats = Object.fromEntries(backends.map((b) => [b, 0]));
   }

@@ -1,21 +1,11 @@
-/**
- * Distributed Sliding Window Rate Limiter
- * ----------------------------------------
- * Uses a Redis sorted set per client where each request is stored with
- * its timestamp as score. On every request we atomically (Lua) trim
- * entries older than the window, count what remains, and admit the
- * request only if under the limit. This avoids the burst-at-boundary
- * problem of fixed windows while staying accurate across gateway
- * instances since Redis is the single source of truth.
- */
+// sliding window limiter - second layer of defense alongside token bucket.
+// token bucket alone lets you dump your whole burst right at the edge of
+// a window boundary, so this catches that by actually looking at a
+// rolling window instead of a fixed one. using a sorted set per client,
+// score = timestamp, so we can trim anything outside the window and just
+// count what's left.
 
 const LUA_SLIDING_WINDOW = `
--- KEYS[1] = window key (sorted set)
--- ARGV[1] = now (ms)
--- ARGV[2] = window_size_ms
--- ARGV[3] = max_requests
--- ARGV[4] = unique member id for this request
-
 local key = KEYS[1]
 local now = tonumber(ARGV[1])
 local window = tonumber(ARGV[2])
@@ -40,10 +30,6 @@ return { allowed, count, max_requests }
 `;
 
 class SlidingWindowLimiter {
-  /**
-   * @param {import('ioredis')} redis
-   * @param {{windowMs:number, maxRequests:number}} opts
-   */
   constructor(redis, opts) {
     this.redis = redis;
     this.windowMs = opts.windowMs;
@@ -55,13 +41,11 @@ class SlidingWindowLimiter {
     this.scriptSha = await this.redis.script('LOAD', LUA_SLIDING_WINDOW);
   }
 
-  /**
-   * @param {string} clientKey
-   * @returns {Promise<{allowed:boolean, count:number, max:number}>}
-   */
   async check(clientKey) {
     const key = `ratelimit:sw:${clientKey}`;
     const now = Date.now();
+    // member has to be unique per request or ZADD will just overwrite
+    // the score of an existing member instead of adding a new entry
     const member = `${now}-${Math.random().toString(36).slice(2, 8)}`;
     const result = await this.redis.evalsha(
       this.scriptSha,
