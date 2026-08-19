@@ -1,0 +1,49 @@
+version: "3.8"
+
+services:
+  redis:
+    image: redis:7-alpine
+    ports:
+      - "6379:6379"
+
+  backend-1:
+    build: ./backend
+    environment:
+      - PORT=4001
+      - INSTANCE_ID=backend-1
+    ports:
+      - "4001:4001"
+
+  backend-2:
+    build: ./backend
+    environment:
+      - PORT=4002
+      - INSTANCE_ID=backend-2
+    ports:
+      - "4002:4002"
+
+  backend-3:
+    build: ./backend
+    environment:
+      - PORT=4003
+      - INSTANCE_ID=backend-3
+    ports:
+      - "4003:4003"
+
+  gateway:
+    build: ./gateway
+    depends_on:
+      - redis
+      - backend-1
+      - backend-2
+      - backend-3
+    environment:
+      - GATEWAY_PORT=8080
+      - REDIS_URL=redis://redis:6379
+      - BACKENDS=http://backend-1:4001,http://backend-2:4002,http://backend-3:4003
+      - TB_CAPACITY=20
+      - TB_REFILL=5
+      - SW_WINDOW_MS=10000
+      - SW_MAX=30
+    ports:
+      - "8080:8080"

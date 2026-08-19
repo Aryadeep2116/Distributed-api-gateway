@@ -1,0 +1,77 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<title>Gateway Dashboard</title>
+<style>
+  body { font-family: -apple-system, Segoe UI, Roboto, sans-serif; background:#0f1117; color:#e6e6e6; margin:0; padding:2rem; }
+  h1 { font-size: 1.4rem; margin-bottom: 1.5rem; }
+  .grid { display:grid; grid-template-columns: repeat(auto-fit, minmax(220px,1fr)); gap:1rem; margin-bottom:2rem; }
+  .card { background:#181b24; border:1px solid #262a36; border-radius:10px; padding:1rem 1.25rem; }
+  .card h2 { font-size:.8rem; text-transform:uppercase; letter-spacing:.05em; color:#9aa1b0; margin:0 0 .4rem; }
+  .card .value { font-size:1.8rem; font-weight:700; }
+  .bar-row { display:flex; align-items:center; gap:.75rem; margin-bottom:.6rem; }
+  .bar-label { width:220px; font-size:.85rem; color:#c6cad3; word-break:break-all; }
+  .bar-track { flex:1; background:#20232d; border-radius:6px; overflow:hidden; height:14px; }
+  .bar-fill { background:linear-gradient(90deg,#5b8cff,#9f7bff); height:100%; }
+  .bar-count { width:50px; text-align:right; font-size:.85rem; color:#9aa1b0; }
+  #status { font-size:.8rem; color:#6c7280; margin-top:2rem; }
+</style>
+</head>
+<body>
+  <h1>Distributed API Gateway — Live Dashboard</h1>
+
+  <div class="grid">
+    <div class="card"><h2>Total Requests</h2><div class="value" id="total">–</div></div>
+    <div class="card"><h2>Allowed</h2><div class="value" id="allowed">–</div></div>
+    <div class="card"><h2>Blocked (Token Bucket)</h2><div class="value" id="blockedTb">–</div></div>
+    <div class="card"><h2>Blocked (Sliding Window)</h2><div class="value" id="blockedSw">–</div></div>
+  </div>
+
+  <h1>Backend Traffic Distribution</h1>
+  <div id="backends"></div>
+
+  <div id="status">Connecting to gateway…</div>
+
+<script>
+const GATEWAY_URL = window.GATEWAY_URL || 'http://localhost:8080';
+
+async function refresh() {
+  try {
+    const res = await fetch(GATEWAY_URL + '/_gateway/stats');
+    const data = await res.json();
+
+    document.getElementById('total').textContent = data.totalRequests;
+    document.getElementById('allowed').textContent = data.allowed;
+    document.getElementById('blockedTb').textContent = data.blockedTokenBucket;
+    document.getElementById('blockedSw').textContent = data.blockedSlidingWindow;
+
+    const dist = data.backendDistribution;
+    const max = Math.max(1, ...Object.values(dist));
+    const container = document.getElementById('backends');
+    container.innerHTML = '';
+    Object.entries(dist).forEach(([backend, count]) => {
+      const row = document.createElement('div');
+      row.className = 'bar-row';
+      row.innerHTML = `
+        <div class="bar-label">${backend}</div>
+        <div class="bar-track"><div class="bar-fill" style="width:${(count / max) * 100}%"></div></div>
+        <div class="bar-count">${count}</div>
+      `;
+      container.appendChild(row);
+    });
+
+    document.getElementById('status').textContent =
+      'Live — uptime ' + Math.round(data.uptimeMs / 1000) + 's | ' +
+      'token bucket: ' + data.config.tokenBucket.capacity + ' cap / ' + data.config.tokenBucket.refillPerSec + ' per sec | ' +
+      'sliding window: ' + data.config.slidingWindow.maxRequests + ' per ' + data.config.slidingWindow.windowMs + 'ms';
+  } catch (e) {
+    document.getElementById('status').textContent = 'Could not reach gateway at ' + GATEWAY_URL;
+  }
+}
+
+refresh();
+setInterval(refresh, 1000);
+</script>
+</body>
+</html>
