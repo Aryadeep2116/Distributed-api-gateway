@@ -11,8 +11,8 @@ const PORT = process.env.GATEWAY_PORT || 8080;
 const REDIS_URL = process.env.REDIS_URL || 'redis://localhost:6379';
 
 const BACKENDS = (process.env.BACKENDS || 'http://localhost:4001,http://localhost:4002,http://localhost:4003')
-  .split(',')
-  .map((s) => s.trim());
+    .split(',')
+    .map((s) => s.trim());
 
 // these are just defaults for local testing, override via env in prod
 const TOKEN_BUCKET_CAPACITY = Number(process.env.TB_CAPACITY || 20);
@@ -20,8 +20,30 @@ const TOKEN_BUCKET_REFILL_PER_SEC = Number(process.env.TB_REFILL || 5);
 const SLIDING_WINDOW_MS = Number(process.env.SW_WINDOW_MS || 10_000);
 const SLIDING_WINDOW_MAX = Number(process.env.SW_MAX || 30);
 
+// last line of defense - log and keep running instead of taking the whole
+// gateway down over something that should've been caught locally
+process.on('unhandledRejection', (err) => {
+  console.error('unhandled rejection:', err);
+});
+process.on('uncaughtException', (err) => {
+  console.error('uncaught exception:', err);
+});
+
 async function main() {
-  const redis = new Redis(REDIS_URL);
+  const redis = new Redis(REDIS_URL, {
+    maxRetriesPerRequest: 3,
+    retryStrategy(times) {
+      // backoff, cap at 5s between retries so we don't hammer redis
+      return Math.min(times * 200, 5000);
+    },
+  });
+
+  // ioredis emits 'error' on connection issues - if nothing's listening for
+  // it, node treats it as an unhandled error and kills the whole process.
+  // that was actually crashing the gateway on render whenever redis blipped.
+  redis.on('error', (err) => {
+    console.error('redis connection error:', err.message);
+  });
 
   const tokenBucket = new TokenBucketLimiter(redis, {
     capacity: TOKEN_BUCKET_CAPACITY,
@@ -114,12 +136,12 @@ async function main() {
 
   // everything else gets proxied to whichever backend is next in line
   app.use(
-    '/',
-    createProxyMiddleware({
-      router: () => balancer.next(),
-      changeOrigin: true,
-      logLevel: 'warn',
-    })
+      '/',
+      createProxyMiddleware({
+        router: () => balancer.next(),
+        changeOrigin: true,
+        logLevel: 'warn',
+      })
   );
 
   app.listen(PORT, () => {
